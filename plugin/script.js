@@ -22,6 +22,28 @@ function isAdministrator(req) {
     (ctx.principal && Array.isArray(ctx.principal.roles) && ctx.principal.roles.indexOf("admin") >= 0)));
 }
 
+function headerValue(req, name) {
+  const headers = (req && req.headers) || {};
+  const value = headers[name];
+  return String(Array.isArray(value) ? value[0] || "" : value || "").trim().toLowerCase();
+}
+
+// Reject cross-site writes: browsers cannot send application/json cross-site without a CORS preflight,
+// and Sec-Fetch-Site (when present) must say the request came from this origin.
+function rejectCrossSiteWrite(req, res) {
+  const contentType = headerValue(req, "content-type");
+  if (contentType.split(";")[0].trim() !== "application/json") {
+    sendJSON(res, 415, { status: "error", message: "Content-Type must be application/json" });
+    return true;
+  }
+  const fetchSite = headerValue(req, "sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    sendJSON(res, 403, { status: "error", message: "Cross-site requests are not allowed" });
+    return true;
+  }
+  return false;
+}
+
 function load() {
   probeManager = probeLib.createProbeManager(server);
   probeManager.loadSnapshotFromDisk();
@@ -69,6 +91,7 @@ function load() {
       });
       return;
     }
+    if (rejectCrossSiteWrite(req, res)) return;
 
     let bodyObj = {};
     if (req && req.body) {

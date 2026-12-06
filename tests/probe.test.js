@@ -216,7 +216,7 @@ test('HTTP routes reject forged Bearer headers and expose dispatch failures', as
   assert.equal((await request('POST','/api/plugin/unlock-test/probe',forged)).statusCode,403);
   assert.equal((await request('GET','/api/plugin/unlock-test/debug',forged)).statusCode,403);
   assert.equal(calls.length,0);
-  const admin = {context:{principal:{roles:['admin']}}};
+  const admin = {context:{principal:{roles:['admin']}}, headers:{'content-type':'application/json'}};
   assert.equal((await request('POST','/api/plugin/unlock-test/probe',admin)).statusCode,503);
   assert.equal((await request('GET','/api/plugin/unlock-test/debug',admin)).statusCode,200);
   assert.equal((await request('POST','/api/plugin/unlock-test/probe',{...admin,body:'{'})).statusCode,400);
@@ -448,4 +448,101 @@ test('public snapshot HTTP route checks current visibility and rejects unavailab
   assert.equal((await request()).body.data.admin,false);
   unavailable=true; refreshed=false;
   const failed=await request();assert.equal(failed.statusCode,503);assert.equal(failed.body.data,undefined);
+});
+
+const HOSTILE = '"><img src=x onerror=alert(1)>';
+
+function loadRoutes(manager) {
+  const routes = {};
+  const server = {static(){}, route(method,url,handler){routes[method+' '+url]=handler;}, registerRPC(){}, injectHTML(){}};
+  const context = vm.createContext({require:name => name === 'server' ? server : {createProbeManager:()=>manager},
+    setTimeout(){}, console:{info(){}}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/script.js'),'utf8'), context);
+  context.load();
+  return async (method,url,req) => {
+    const res = {setHeader(){},end(value){this.body=JSON.parse(value);}};
+    await routes[method+' '+url](req,res); return res;
+  };
+}
+
+test('probe route rejects cross-site style writes before dispatching', async () => {
+  const calls = [];
+  const request = loadRoutes({loadSnapshotFromDisk(){}, getDebugInfo(){return {};},
+    async triggerProbe(opts){calls.push(opts); return {triggered:true,taskId:'t'};}});
+  const admin = headers => ({context:{role:'admin'}, headers, body:'{"cancel":true}'});
+  const url = '/api/plugin/unlock-test/probe';
+  // <form enctype="text/plain"> and other simple requests
+  assert.equal((await request('POST',url,admin({'content-type':'text/plain'}))).statusCode,415);
+  assert.equal((await request('POST',url,admin({'content-type':'application/x-www-form-urlencoded'}))).statusCode,415);
+  assert.equal((await request('POST',url,admin({'content-type':'multipart/form-data; boundary=x'}))).statusCode,415);
+  assert.equal((await request('POST',url,admin({}))).statusCode,415);
+  assert.equal((await request('POST',url,{context:{role:'admin'},body:'{}'})).statusCode,415);
+  for (const site of ['cross-site','same-site']) {
+    assert.equal((await request('POST',url,admin({'content-type':'application/json','sec-fetch-site':site}))).statusCode,403);
+  }
+  assert.equal(calls.length,0);
+  // Guests are refused before any body handling.
+  assert.equal((await request('POST',url,{context:{role:'guest'},headers:{'content-type':'application/json'},body:'{}'})).statusCode,403);
+  assert.equal(calls.length,0);
+  assert.equal((await request('POST',url,admin({'content-type':'application/json; charset=utf-8','sec-fetch-site':'same-origin'}))).statusCode,200);
+  assert.equal((await request('POST',url,admin({'content-type':['Application/JSON']}))).statusCode,200);
+  assert.equal(calls.length,2);
+});
+
+test('guest snapshot is an allow-listed projection with coerced values', async t => {
+  const h = harness(t, {clients:[{uuid:'a', name:HOSTILE, group:HOSTILE, region:HOSTILE}]});
+  await h.manager.triggerProbe();
+  await h.manager.refreshClientMetadata();
+  const snap = h.snapshot();
+  snap.nodes.a = {uuid:'a', name:'stale', taskId:'task-secret', lastAttemptAt:'x', rawOutput:'raw-secret',
+    internalFuture:'future-secret', exitCode:'1', webSshDisabled:'yes', error:HOSTILE,
+    meta:{ipv4:'203.0.113.9', ipv6:'2001:db8::9', ipv4Isp:HOSTILE, extra:'meta-secret'},
+    services:[{name:HOSTILE, displayName:{toString(){return HOSTILE;}}, regionId:0, unlocked:'true', region:HOSTILE,
+      secret:'svc-secret', ipv4:{status:'YES', unlocked:true, region:HOSTILE, raw:HOSTILE, extra:'stack-secret'}}]};
+  snap.activeTask.elapsedSeconds = HOSTILE;
+  const view = h.manager.getPublicSnapshot(false);
+  const json = JSON.stringify(view);
+  for (const secret of ['task-secret','raw-secret','future-secret','203.0.113.9','2001:db8::9','meta-secret','svc-secret','stack-secret','lastAttemptAt','taskId']) {
+    assert.ok(!json.includes(secret), secret);
+  }
+  const node = view.nodes.a;
+  assert.equal(node.name, HOSTILE); // identity comes from admin:listClients, not the stored record
+  assert.equal(node.exitCode, null);
+  assert.equal(node.webSshDisabled, false);
+  assert.equal(node.error, 'Last probe failed; administrator diagnostics required');
+  assert.equal(node.services[0].unlocked, false);
+  assert.equal(node.services[0].regionId, '0');
+  assert.equal(typeof node.services[0].displayName, 'string');
+  assert.equal(view.activeTask.elapsedSeconds, 0);
+  assert.equal(view.activeTask.taskId, undefined);
+  // Admins still see the full record.
+  assert.equal(h.manager.getPublicSnapshot(true).nodes.a.rawOutput, 'raw-secret');
+});
+
+test('widget escape helpers keep falsy values and neutralise markup', () => {
+  const src = fs.readFileSync(path.join(__dirname,'../plugin/assets/widget.js'),'utf8');
+  const body = src.match(/function escapeHTML\(str\) \{[\s\S]*?\n  \}/)[0] + '\n' + src.match(/function toCount\(value\) \{[\s\S]*?\n  \}/)[0];
+  const {escapeHTML, toCount} = new Function(body + '; return {escapeHTML, toCount};')();
+  assert.equal(escapeHTML(0), '0');
+  assert.equal(escapeHTML(false), 'false');
+  assert.equal(escapeHTML(null), '');
+  assert.equal(escapeHTML(undefined), '');
+  assert.equal(escapeHTML(HOSTILE), '&quot;&gt;&lt;img src=x onerror=alert(1)&gt;');
+  assert.equal(escapeHTML("'"), '&#39;');
+  assert.equal(escapeHTML({toString(){return '<b>';}}), '&lt;b&gt;');
+  for (const bad of [HOSTILE, '1<script>', NaN, Infinity, -5, null, undefined, {}]) assert.equal(toCount(bad), 0);
+  assert.equal(toCount('12'), 12);
+  assert.equal(toCount(7.9), 7);
+  assert.ok(!/\son[a-z]+\s*=/i.test(src.replace(/\/\/.*$/gm,'')), 'widget.js must not build inline on* handlers');
+});
+
+test('hostile probe output stays inert through parser and logo fallback', () => {
+  const parsed = parser.parseUnlockTestOutput('[ Globe (IPv4) ] ====\n' + HOSTILE + '   YES (Region: US)\nNetflix   NO (Info: <svg/onload=alert(2)>)\n');
+  assert.equal(parsed.services[0].id, 'img-src-x-onerror-alert-1');
+  const context = vm.createContext({window:{}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/assets/logos.js'),'utf8'), context);
+  for (const svc of parsed.services) {
+    const svg = context.window.KomariUnlockLogos.getServiceSVG(svc.name);
+    assert.ok(!/<img|onerror|onload|<script/i.test(svg), svg);
+  }
 });

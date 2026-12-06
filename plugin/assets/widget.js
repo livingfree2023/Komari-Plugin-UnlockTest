@@ -1060,19 +1060,30 @@
       }
     }
 
-    window.kmUlProbeCurrentNode = function () {
-      if (prefs.selectedNode) {
-        triggerProbeWithClients([prefs.selectedNode], true);
-      } else {
+    // Rendered HTML carries only a fixed action name; handlers are bound here, never via inline on* attributes.
+    const widgetActions = {
+      "probe-node": function () {
+        triggerProbeWithClients(prefs.selectedNode ? [prefs.selectedNode] : undefined, true);
+      },
+      "probe-all": function () {
         triggerProbeWithClients(undefined, true);
+      },
+      "cancel": function () {
+        triggerProbeWithClients(undefined, false, true);
+      },
+      "open-debug": function () {
+        const debugBtn = document.getElementById("km-ul-debug-btn");
+        if (debugBtn) debugBtn.click();
       }
     };
-    window.kmUlProbeAllNodes = function () {
-      triggerProbeWithClients(undefined, true);
-    };
-    window.kmUlCancelActiveTask = function () {
-      triggerProbeWithClients(undefined, false, true);
-    };
+    [root, debugModal].forEach(function (scope) {
+      scope.addEventListener("click", function (ev) {
+        const target = ev.target && ev.target.closest ? ev.target.closest("[data-km-ul-action]") : null;
+        if (!target || !scope.contains(target)) return;
+        const action = target.getAttribute("data-km-ul-action");
+        if (Object.prototype.hasOwnProperty.call(widgetActions, action)) widgetActions[action]();
+      });
+    });
 
     document.getElementById("km-ul-probe-btn").addEventListener("click", async function () {
       const btn = document.getElementById("km-ul-probe-btn");
@@ -1178,7 +1189,7 @@
     if (active) {
       lines.push('<div style="background:rgba(6,182,212,0.12);border:1px solid #06b6d4;border-radius:8px;padding:12px;margin-bottom:12px;">');
       lines.push('  <div style="font-weight:700;color:#67e8f9;margin-bottom:4px;">🚀 后台探测任务执行中 (Task ID: ' + escapeHTML(active.taskId) + ')</div>');
-      lines.push('  <div>已运行时间: <strong>' + (active.elapsedSeconds || 0) + 's</strong> | 节点完成度: <strong>' + (active.finishedCount || 0) + ' / ' + (active.totalCount || 0) + '</strong></div>');
+      lines.push('  <div>已运行时间: <strong>' + toCount(active.elapsedSeconds) + 's</strong> | 节点完成度: <strong>' + toCount(active.finishedCount) + ' / ' + toCount(active.totalCount) + '</strong></div>');
       lines.push('  <div style="font-size:13px;color:#94a3b8;margin-top:4px;">下发指令预览: <code>' + escapeHTML((snap.commandPreview || "unlock-test -region 0,11")) + '</code></div>');
       lines.push('</div>');
     } else {
@@ -1200,7 +1211,7 @@
       lines.push('  <div>Web SSH (远程执行): <strong style="color:' + (currentNode.webSshDisabled ? "#f87171" : "#34d399") + '">' + (currentNode.webSshDisabled ? "已禁用 (--disable-web-ssh)" : "正常启用") + '</strong></div>');
       lines.push('  <div>Exit Code: <strong style="color:' + (currentNode.exitCode === 0 ? "#34d399" : "#f87171") + '">' + escapeHTML(currentNode.exitCode) + '</strong></div>');
       lines.push('  <div>完成时间: ' + escapeHTML((currentNode.finishedAt || "未知")) + '</div>');
-      lines.push('  <div>解析服务数: <strong>' + ((currentNode.services && currentNode.services.length) || 0) + '</strong></div>');
+      lines.push('  <div>解析服务数: <strong>' + toCount(Array.isArray(currentNode.services) ? currentNode.services.length : 0) + '</strong></div>');
       if (currentNode.error) {
         lines.push('  <div style="color:#f87171;margin-top:4px;">错误信息: <strong>' + escapeHTML(currentNode.error) + '</strong></div>');
       }
@@ -1219,12 +1230,12 @@
     if (isAdminUser) {
       lines.push('<div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">');
       if (active) {
-        lines.push('  <button class="km-ul-ip-pill" style="border-color:#ef4444;color:#f87171;" onclick="window.kmUlCancelActiveTask();">取消当前探测</button>');
+        lines.push('  <button class="km-ul-ip-pill" style="border-color:#ef4444;color:#f87171;" data-km-ul-action="cancel">取消当前探测</button>');
       }
       if (nodeUUID) {
-        lines.push('  <button class="km-ul-ip-pill active" onclick="window.kmUlProbeCurrentNode();">重新探测当前节点 (' + escapeHTML((currentNode && currentNode.name) || nodeUUID) + ')</button>');
+        lines.push('  <button class="km-ul-ip-pill active" data-km-ul-action="probe-node">重新探测当前节点 (' + escapeHTML((currentNode && currentNode.name) || nodeUUID) + ')</button>');
       }
-      lines.push('  <button class="km-ul-ip-pill" onclick="window.kmUlProbeAllNodes();">全节点重新探测</button>');
+      lines.push('  <button class="km-ul-ip-pill" data-km-ul-action="probe-all">全节点重新探测</button>');
       lines.push('</div>');
     }
 
@@ -1239,12 +1250,18 @@
   }
 
   function escapeHTML(str) {
-    return String(str || "")
+    return String(str === undefined || str === null ? "" : str)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  // Counters from the snapshot are coerced to non-negative integers before reaching HTML.
+  function toCount(value) {
+    const n = Math.floor(Number(value));
+    return isFinite(n) && n > 0 ? n : 0;
   }
 
   function renderNodeSelect() {
@@ -1317,9 +1334,9 @@
 
     // 核心优化：探测开始时立即替换旧数据，展示流线型雷达探测动效，杜绝老旧信息停留在页面
     if (isNodeProbing) {
-      const elapsed = (activeTask && activeTask.elapsedSeconds !== undefined)
+      const elapsed = toCount((activeTask && activeTask.elapsedSeconds !== undefined)
         ? activeTask.elapsedSeconds
-        : Math.round((Date.now() - (localProbingStart || Date.now())) / 1000);
+        : Math.round((Date.now() - (localProbingStart || Date.now())) / 1000));
       container.innerHTML = [
         '<div class="km-ul-probing-container">',
         '  <div class="km-ul-probing-radar-box">',
@@ -1347,7 +1364,7 @@
       if (lastError) {
         emptyMsg = "探测异常：" + lastError;
       }
-      container.innerHTML = warnBanner + '<div class="km-ul-empty-state" style="cursor:pointer;" onclick="document.getElementById(\'km-ul-debug-btn\').click()">' + escapeHTML(emptyMsg) + "</div>";
+      container.innerHTML = warnBanner + '<div class="km-ul-empty-state" style="cursor:pointer;" data-km-ul-action="open-debug">' + escapeHTML(emptyMsg) + "</div>";
       statEl.textContent = lastError ? "探测失败" : "0 / 0";
       return;
     }

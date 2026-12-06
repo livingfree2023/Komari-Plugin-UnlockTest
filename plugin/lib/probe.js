@@ -688,6 +688,40 @@ function createProbeManager(server) {
     return normalizedCfg;
   }
 
+  // Guest projections are built from allow-lists so new internal fields never leak by default.
+  function str(value) { return value === undefined || value === null ? "" : String(value); }
+  function num(value) { const n = Number(value); return isFinite(n) ? n : 0; }
+  function guestStack(stack) {
+    if (!stack || typeof stack !== "object") return null;
+    return { status: str(stack.status), unlocked: stack.unlocked === true, region: str(stack.region),
+      info: str(stack.info), raw: str(stack.raw) };
+  }
+  function guestService(svc) {
+    const s = svc && typeof svc === "object" ? svc : {};
+    return { id: str(s.id), name: str(s.name), displayName: str(s.displayName), regionId: str(s.regionId),
+      regionKey: str(s.regionKey), subCountry: str(s.subCountry), unlocked: s.unlocked === true, region: str(s.region),
+      ipv4: guestStack(s.ipv4), ipv6: guestStack(s.ipv6), auto: guestStack(s.auto) };
+  }
+  function guestNode(uuid, nodeData) {
+    const meta = nodeData.meta && typeof nodeData.meta === "object" ? nodeData.meta : {};
+    const current = (clientMetadata && clientMetadata[uuid]) || {};
+    return {
+      uuid: uuid,
+      name: str(current.name || nodeData.name || uuid),
+      group: str(current.group !== undefined ? current.group : nodeData.group),
+      nodeRegion: str(current.region !== undefined ? current.region : nodeData.nodeRegion),
+      hidden: false,
+      exitCode: typeof nodeData.exitCode === "number" ? nodeData.exitCode : null,
+      finishedAt: nodeData.finishedAt ? str(nodeData.finishedAt) : null,
+      updatedAt: nodeData.updatedAt ? str(nodeData.updatedAt) : null,
+      webSshDisabled: nodeData.webSshDisabled === true,
+      meta: { testTime: str(meta.testTime), ipv4Region: str(meta.ipv4Region), ipv4Isp: str(meta.ipv4Isp),
+        ipv6Region: str(meta.ipv6Region), ipv6Isp: str(meta.ipv6Isp), statsText: str(meta.statsText) },
+      services: Array.isArray(nodeData.services) ? nodeData.services.map(guestService) : [],
+      error: nodeData.error ? "Last probe failed; administrator diagnostics required" : null
+    };
+  }
+
   function getPublicSnapshot(isAdmin) {
     const snap = loadSnapshotFromDisk();
     const filteredNodes = {};
@@ -701,12 +735,7 @@ function createProbeManager(server) {
       });
       if (!nodeData) continue;
       if (!isAdmin && (!clientMetadata || !clientMetadata[uuid] || clientMetadata[uuid].hidden)) continue;
-      filteredNodes[uuid] = isAdmin ? nodeData : Object.assign({}, nodeData, {
-        rawOutput: undefined,
-        rawOutputSnippet: undefined,
-        meta: Object.assign({}, nodeData.meta, { ipv4: undefined, ipv6: undefined }),
-        error: nodeData.error ? "Last probe failed; administrator diagnostics required" : null
-      });
+      filteredNodes[uuid] = isAdmin ? nodeData : guestNode(uuid, nodeData);
     }
     function publicTask(task) {
       if (!task || isAdmin) return taskForDisplay(task);
@@ -715,8 +744,8 @@ function createProbeManager(server) {
         return meta && !meta.hidden;
       });
       const done = visible.filter(function (uuid) { return task.nodeSummary && task.nodeSummary[uuid] && task.nodeSummary[uuid].finished; });
-      return { startedAt: task.startedAt, finishedAt: task.finishedAt,
-        elapsedSeconds: task.elapsedSeconds, phase: task.phase,
+      return { startedAt: task.startedAt ? str(task.startedAt) : null, finishedAt: task.finishedAt ? str(task.finishedAt) : null,
+        elapsedSeconds: num(task.elapsedSeconds), phase: str(task.phase),
         clients: visible, totalCount: visible.length, finishedCount: done.length };
     }
 

@@ -121,6 +121,42 @@ const parser=require('../plugin/lib/parser');
     assert.ok(narrowBox.x>=0&&narrowBox.x+narrowBox.width<=320,JSON.stringify(narrowBox));
     assert.equal((await cardLayout()).overflow,false);
     assert.deepEqual(errors,[]);
+
+    // Hostile values in every snapshot field the widget renders must stay inert text.
+    const HOSTILE='"><img src=x onerror=window.injected=1>';
+    const hostilePage=await browser.newPage({viewport:{width:1280,height:900}});
+    const hostileErrors=[],probeRequests=[];
+    hostilePage.on('pageerror',e=>hostileErrors.push(e.message));
+    const hostileServices=parser.parseUnlockTestOutput('[ Globe (IPv4) ] ====\n'+HOSTILE+'   YES (Region: US)\nNetflix   NO (Info: <svg/onload=window.injected=2>)').services;
+    let hostileTask={taskId:HOSTILE,elapsedSeconds:HOSTILE,finishedCount:HOSTILE,totalCount:HOSTILE,clients:['h']};
+    await hostilePage.route('**/*',async route=>{
+      const u=new URL(route.request().url());
+      if(u.pathname==='/api/nodes') return route.fulfill({json:{data:[{uuid:'h',name:HOSTILE}]}});
+      if(u.pathname==='/api/me') return route.fulfill({json:{logged_in:true}});
+      if(u.pathname==='/api/plugin/unlock-test/snapshot') return route.fulfill({json:{status:'success',data:{regions:['0'],commandPreview:HOSTILE,updatedAt:HOSTILE,activeTask:hostileTask,
+        nodes:{h:{uuid:HOSTILE,name:HOSTILE,exitCode:0,finishedAt:HOSTILE,error:HOSTILE,services:hostileServices,rawOutput:HOSTILE}},telemetry:{lastError:HOSTILE}}}});
+      if(u.pathname==='/api/plugin/unlock-test/probe'){probeRequests.push({type:route.request().headers()['content-type'],body:route.request().postDataJSON()});return route.fulfill({json:{status:'success',data:{triggered:true}}});}
+      if(u.pathname.startsWith('/assets/')) return route.fulfill({path:path.join(__dirname,'../plugin',u.pathname),contentType:u.pathname.endsWith('.css')?'text/css':'application/javascript'});
+      if(u.pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/widget.css"></head><body><div class="node-card" data-uuid="h">x</div><script src="/assets/brand-icons.js"></script><script src="/assets/logos.js"></script><script src="/assets/widget.js"></script></body></html>'});
+      return route.abort();
+    });
+    await hostilePage.goto('https://widget.test/');
+    await hostilePage.waitForFunction(()=>document.querySelector('.km-ul-probing-sub'));
+    assert.match(await hostilePage.locator('.km-ul-probing-sub').innerText(),/\(0秒\)/);
+    hostileTask=null;
+    await hostilePage.locator('#km-ul-debug-btn').evaluate(el=>el.click());
+    await hostilePage.waitForFunction(()=>document.querySelectorAll('.km-ul-service-card').length===2);
+    assert.equal(await hostilePage.locator('.km-ul-service-name').first().innerText(),HOSTILE);
+    assert.match(await hostilePage.locator('#km-ul-debug-content').innerText(),/Exit Code: 0/);
+    assert.equal(await hostilePage.locator('#km-unlock-floating-root img, #km-ul-debug-modal img, #km-ul-debug-modal svg[onload]').count(),0);
+    assert.equal(await hostilePage.evaluate(()=>[...document.querySelectorAll('#km-unlock-floating-root *, #km-ul-debug-modal *')].some(el=>[...el.attributes].some(a=>/^on/i.test(a.name)))),false);
+    assert.equal(await hostilePage.evaluate(()=>window.injected),undefined);
+    await hostilePage.locator('[data-km-ul-action="probe-all"]').click();
+    await hostilePage.waitForTimeout(100);
+    assert.deepEqual(probeRequests[0],{type:'application/json',body:{}});
+    assert.deepEqual(hostileErrors,[]);
+    await hostilePage.close();
+    console.log('Hostile snapshot values rendered as text; delegated actions send JSON probe requests.');
     console.log('Desktop/mobile and live light/dark theme checks passed; legacy IPv6-only preference ignored; 33 combined cards rendered.');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

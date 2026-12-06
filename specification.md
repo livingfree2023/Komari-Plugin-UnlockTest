@@ -234,7 +234,7 @@ interface ServiceStatus {
 
 - 每次 HTTP 读取先通过本地 `admin:listClients` 刷新元数据，清除已删除节点，更新名称、分组、区域和隐藏状态。读取失败返回 `503`。
 - 当前存在但没有快照的节点可以返回占位记录：`services: []`、`meta: {}`、`updatedAt: null`、`error: null`。
-- 管理员可读取隐藏节点和完整任务记录。访客只读取当前可见节点，节点的 `rawOutputSnippet`、`meta.ipv4`、`meta.ipv6` 不进入 JSON，具体错误替换为通用提示。
+- 管理员可读取隐藏节点和完整任务记录。访客只读取当前可见节点，节点按白名单投影：`uuid`、`name`、`group`、`nodeRegion`、`hidden`、`exitCode`、`finishedAt`、`updatedAt`、`webSshDisabled`、`meta`（仅 `testTime`、`ipv4Region`、`ipv4Isp`、`ipv6Region`、`ipv6Isp`、`statsText`）、`services`（仅展示字段，值统一转为字符串/布尔）和通用 `error`。`taskId`、`rawOutput`、`rawOutputSnippet`、`meta.ipv4`、`meta.ipv6` 及任何未列出的新字段均不进入 JSON。
 - 访客任务对象只保留 `startedAt`、`finishedAt`、`elapsedSeconds`、`phase`、可见 `clients`、`totalCount` 和 `finishedCount`；不返回任务 ID、运行标识、内部节点元数据或逐节点诊断。
 - 访客 `telemetry` 只包含脱敏后的 `lastError`。
 
@@ -247,12 +247,12 @@ interface ServiceStatus {
 | 方法 | 路径（前缀 `/api/plugin/unlock-test`） | 行为与权限 |
 | --- | --- | --- |
 | GET | `/snapshot` | 按宿主请求身份投影快照；成功 `200`，无法核验当前可见性 `503` |
-| POST | `/probe` | 管理员触发/取消；无权限 `403`，请求格式错误 `400`，派发失败 `503`，抛出异常 `500` |
+| POST | `/probe` | 管理员触发/取消；无权限 `403`，`Content-Type` 非 `application/json` 返回 `415`，`Sec-Fetch-Site` 为跨站或同站子域返回 `403`，请求格式错误 `400`，派发失败 `503`，抛出异常 `500` |
 | GET | `/debug` | 管理员诊断；无权限 `403` |
 | GET | `/assets/*` | 静态挂载 `assets/` |
 | GET | `/pages/*` | 静态挂载 `pages/`，包含 `matrix.html` |
 
-管理员判断使用宿主提供的 `req.context.role === "admin"` 或 `req.context.principal.roles`。插件不把任意 Bearer 请求头当成管理员身份；身份认证由 Komari 负责。
+管理员判断使用宿主提供的 `req.context.role === "admin"` 或 `req.context.principal.roles`。插件不把任意 Bearer 请求头当成管理员身份；身份认证由 Komari 负责。写接口要求 `application/json`，使浏览器跨站表单或 `text/plain` 请求无法触发探测；宿主的 SameSite=Lax 会话与 CORS 来源校验之外，插件自身再做一层拦截。
 
 探测请求为 JSON 对象：
 
