@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-10-24T13:30:13.000Z",
+  "updated_at": "2026-12-06T16:23:31.000Z",
   "plugins": [
     {
       "name": {
@@ -12,12 +12,12 @@
         "zh_CN": "基于 MediaUnlockTest 探测各 VPS 节点的流媒体与 AI 平台解锁状态，提供后台解锁矩阵全景大表与首页悬浮卡片。",
         "en": "Probe VPS media and AI unlock status via MediaUnlockTest, providing an admin unlock matrix table and homepage floating widget."
       },
-      "version": "26.1024.1",
+      "version": "26.1206.1",
       "author": "livingfree2023",
       "komari": ">=1.0.5",
       "url": "https://github.com/livingfree2023/Komari-Plugin-UnlockTest",
-      "download": "https://github.com/livingfree2023/Komari-Plugin-UnlockTest/releases/download/v26.1024.1/unlock-test.zip",
-      "sha256": "56b225062068118f33ac7ba711e8298b2ef7ef2227706b68678baa5bbcc54c24"
+      "download": "https://github.com/livingfree2023/Komari-Plugin-UnlockTest/releases/download/v26.1206.1/unlock-test.zip",
+      "sha256": "aea82c2df33afb7a949cf711d38fafecb7b4faec237bb797beac3487473db69c"
     }
   ]
 }
