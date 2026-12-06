@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T16:23:31.000Z",
+  "updated_at": "2026-12-06T16:24:52.000Z",
   "plugins": [
     {
       "name": {
@@ -17,7 +17,7 @@
       "komari": ">=1.0.5",
       "url": "https://github.com/livingfree2023/Komari-Plugin-UnlockTest",
       "download": "https://github.com/livingfree2023/Komari-Plugin-UnlockTest/releases/download/v26.1206.1/unlock-test.zip",
-      "sha256": "aea82c2df33afb7a949cf711d38fafecb7b4faec237bb797beac3487473db69c"
+      "sha256": "d99d2c874bea37acd676791b8663f938abe6e0263ff1c1b33ca9f77522268f3c"
     }
   ]
 }
